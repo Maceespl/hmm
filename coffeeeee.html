@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Two Cups Cafe</title>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--wood:#7a4a2b;--dark:#3b2118;--cream:#ffedc9;--leaf:#86a85a;--berry:#d9607a;--gold:#ffc44d}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html,body{height:100%;overflow:hidden;background:var(--dark);color:var(--dark);font:500 16px 'Pixelify Sans',monospace}
+canvas{position:fixed;inset:0;width:100%;height:100%;image-rendering:pixelated;touch-action:none}
+.panel{background:var(--cream);border:4px solid var(--dark);border-radius:14px;box-shadow:0 5px 0 var(--dark)}
+#hud{position:fixed;top:calc(8px + env(safe-area-inset-top));left:8px;right:8px;display:flex;justify-content:space-between;gap:6px;pointer-events:none}
+#hud>*{padding:6px 10px;pointer-events:auto;font-size:15px}
+#order{position:fixed;top:calc(58px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:min(340px,94vw);padding:8px 12px;text-align:center}
+#order b{font-size:20px}
+#bar{height:10px;margin-top:6px;border:2px solid var(--dark);border-radius:6px;overflow:hidden}
+#bar i{display:block;height:100%}
+#dock{position:fixed;bottom:calc(8px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(560px,96vw)}
+#cupinfo{padding:4px 8px;margin-bottom:10px;text-align:center;font-size:14px}
+#btns{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+button{font:700 14px 'Pixelify Sans',monospace;color:var(--dark);background:var(--cream);border:3px solid var(--dark);border-radius:12px;box-shadow:0 4px 0 var(--dark);padding:9px 2px;cursor:pointer;touch-action:none}
+button:active,button.on{transform:translateY(3px);box-shadow:0 1px 0 var(--dark);background:var(--gold)}
+button:focus-visible{outline:3px solid #fff}
+button:disabled{opacity:.5}
+#serve{background:var(--leaf)}
+.screen{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#3b2118aa;z-index:5}
+.screen>div{width:min(360px,92vw);max-height:94%;overflow:auto;padding:22px;text-align:center;line-height:1.5}
+.screen h1{font-size:40px;line-height:1.05;margin-bottom:10px}
+.screen button{font-size:22px;padding:12px 28px;margin-top:14px;background:var(--gold)}
+.float{position:fixed;left:50%;top:44%;transform:translate(-50%,0);font-size:34px;font-weight:700;color:#fff;text-shadow:3px 3px 0 var(--dark);white-space:nowrap;pointer-events:none;animation:up 1.8s forwards}
+@keyframes up{70%{opacity:1}to{transform:translate(-50%,-90px);opacity:0}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="hud"><div class="panel" id="time"></div><div class="panel" id="count"></div><div class="panel" id="coins"></div><button id="mute" aria-label="Toggle sound">Sound on</button></div>
+<div class="panel" id="order" hidden></div>
+<div id="dock"><div class="panel" id="cupinfo"></div><div id="btns"></div></div>
+<div class="screen" id="title"><div class="panel"><h1>Two Cups Cafe</h1><p>Couples share one drink. Grab a cup, build their order, then serve it before their patience runs out.</p><p>Hold Espresso or Matcha to fill. One second is one shot.</p><button id="start">Start Shift</button></div></div>
+<div class="screen" id="end" hidden><div class="panel"><h1>Shift over</h1><div id="summary"></div><button id="again">Play Again</button></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+if(!window.THREE){$('title').firstElementChild.textContent='The 3D library did not load. Check your connection and refresh.';throw new Error('no three')}
+
+/* ---------- scene ---------- */
+const renderer=new THREE.WebGLRenderer({antialias:false});
+document.body.prepend(renderer.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x5a3324);
+const camera=new THREE.PerspectiveCamera(50,1,.1,50);
+function resize(){
+  const w=innerWidth,h=innerHeight,s=Math.max(2,Math.round(Math.min(w,h)/220));
+  renderer.setSize(Math.ceil(w/s),Math.ceil(h/s),false);
+  camera.aspect=w/h;
+  camera.fov=Math.max(48,2*Math.atan(.37/camera.aspect)*180/Math.PI);
+  camera.position.set(0,3.7,6.4);camera.lookAt(0,1.1,0);
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize',resize);resize();
+scene.add(new THREE.HemisphereLight(0xfff0d8,0x5a3020,.75));
+const sun=new THREE.DirectionalLight(0xffc98a,.45);sun.position.set(3,5,4);scene.add(sun);
+
+const mats={};
+const mat=c=>mats[c]||(mats[c]=new THREE.MeshLambertMaterial({color:c}));
+function box(w,h,d,c,x=0,y=0,z=0,p=scene){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c));m.position.set(x,y,z);p.add(m);return m;
+}
+// room
+box(14,9,.2,0xc98d5e,0,3,-3.2);box(14,.2,9,0x6b3f27,0,-1.2,0);
+box(2.6,1.8,.1,0x4a2a1c,0,2.9,-3.05);box(2.35,1.55,.1,0xffd995,0,2.9,-3);
+box(.1,1.6,.1,0x4a2a1c,0,2.9,-2.92);box(2.4,.1,.1,0x4a2a1c,0,2.9,-2.92);
+[-2.5,2.5].forEach(x=>[2.3,3.3].forEach(y=>{
+  box(1.6,.1,.5,0x6b3f27,x,y,-2.9);
+  [0xd9607a,0x86a85a,0xffedc9,0x6fa3b5].forEach((c,i)=>box(.22,.25+(i%2)*.15,.22,c,x-.55+i*.36,y+.18+(i%2)*.07,-2.85));
+}));
+[-1.7,1.7].forEach(x=>{
+  box(.04,1.5,.04,0x3b2118,x,4.4,-1.2);box(.6,.3,.6,0x86a85a,x,3.6,-1.2);
+  box(.25,.15,.25,0xfff2a8,x,3.4,-1.2).material=new THREE.MeshBasicMaterial({color:0xfff2a8});
+  const l=new THREE.PointLight(0xffb45c,.6,6);l.position.set(x,3.2,-.8);scene.add(l);
+});
+// counter
+box(8,2,1.8,0x7a4a2b,0,-.1,.8);box(8.2,.18,2.1,0xb9784a,0,.98,.8);
+for(let x=-3.6;x<4;x+=.8)box(.08,1.7,.05,0x5a3320,x,-.1,1.72);
+// espresso machine
+const machine=new THREE.Group();machine.position.set(-1.55,1.07,.5);scene.add(machine);
+box(1.1,1,.8,0xb8453c,0,.6,0,machine);box(1.2,.15,.9,0xe8d9c0,0,1.17,0,machine);box(1.2,.12,.95,0x4a3a36,0,.06,0,machine);
+box(.5,.2,.3,0xd5d0ca,0,.65,.5,machine);box(.12,.15,.12,0x333333,0,.48,.55,machine);
+[-.3,0,.3].forEach(x=>box(.13,.13,.08,0xffedc9,x,.92,.42,machine));
+// cup stack, matcha tin, milk jug
+const stack=new THREE.Group();stack.position.set(1.5,1.07,.6);scene.add(stack);
+for(let i=0;i<4;i++)box(.45-i*.02,.18,.45-i*.02,i%2?0xffffff:0xffedc9,0,.1+i*.19,0,stack);
+box(.4,.45,.4,0x86a85a,1.6,1.3,1.35);box(.44,.08,.44,0x3b2118,1.6,1.56,1.35);
+box(.38,.6,.38,0xffffff,-1.6,1.37,1.35);box(.2,.12,.2,0x6fa3b5,-1.6,1.73,1.35);
+
+// customers
+function person(shirt,hair,long){
+  const g=new THREE.Group();
+  box(.72,1,.45,shirt,0,1.15,0,g);
+  const head=new THREE.Group();head.position.y=2;g.add(head);
+  box(.7,.65,.6,0xf2bd92,0,0,0,head);box(.78,.22,.68,hair,0,.4,0,head);box(.78,long?.85:.5,.15,hair,0,long?-.05:.12,-.33,head);
+  [-.17,.17].forEach(x=>{box(.09,.11,.03,0x2a1a14,x,.02,.31,head);box(.12,.07,.02,0xe8857f,x*1.6,-.13,.31,head)});
+  const mouth=box(.18,.05,.03,0x8a3b35,0,-.18,.31,head);
+  [-.46,.46].forEach(x=>box(.18,.75,.22,shirt,x,1.2,0,g));
+  g.userData={head,mouth};scene.add(g);return g;
+}
+const couple=[person(0x6fa3b5,0x4a2a1c),person(0xd9607a,0xc9782f,true)];
+let coupleX=-7;
+
+// cup
+const cup=new THREE.Group();scene.add(cup);
+const glass=new THREE.MeshLambertMaterial({color:0xdff4ff,transparent:true,opacity:.28,depthWrite:false});
+const shell=box(.62,.9,.62,0xffffff,0,.46,0,cup);shell.material=glass;shell.renderOrder=2;
+box(.66,.06,.66,0xffedc9,0,.02,0,cup);box(.06,1,.06,0xd9607a,.14,.65,0,cup).rotation.z=-.2;
+const contents=new THREE.Group();cup.add(contents);
+const stream=box(.07,.6,.07,0x4a2416,0,2.05,1.1);stream.visible=false;
+
+// particles
+const parts=[];
+function puff(x,y,z,c,vy=.6,size=.08){
+  const m=box(size,size,size,c,x+(Math.random()-.5)*.35,y,z+(Math.random()-.5)*.3);
+  parts.push({m,vy,life:1.1});
+}
+
+/* ---------- audio ---------- */
+let ac,muted=false,pourNode;
+function tone(f,dur=.08,type='square',vol=.05,delay=0){
+  if(!ac||muted)return;
+  const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+delay;
+  o.type=type;o.frequency.value=f;g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
+  o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+dur);
+}
+function pourSound(on){
+  if(pourNode){pourNode.stop();pourNode=null}
+  if(!on||!ac||muted)return;
+  const b=ac.createBuffer(1,ac.sampleRate,ac.sampleRate),d=b.getChannelData(0);
+  for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+  const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();
+  s.buffer=b;s.loop=true;f.type='bandpass';f.frequency.value=900;g.gain.value=.07;
+  s.connect(f);f.connect(g);g.connect(ac.destination);s.start();pourNode=s;
+}
+
+/* ---------- game data ---------- */
+const ING={
+  espresso:{n:'Espresso',c:0x4a2416,h:.2,hold:1},
+  matcha:{n:'Matcha',c:0x7fa83c,h:.2,hold:1},
+  water:{n:'Water',c:0x9fcbe0,h:.26},
+  milk:{n:'Milk',c:0xfff4e0,h:.26},
+  ice:{n:'Ice',c:0xcdefff,h:0},
+  condensed:{n:'Condensed',c:0xf3cf7a,h:.1},
+  vanilla:{n:'Vanilla',c:0xc9863a,h:.08}
+};
+const EASY=[
+  ['Iced latte',{ice:1,espresso:1,milk:1}],
+  ['Americano',{espresso:1,water:1}],
+  ['Matcha latte',{matcha:1,milk:1}],
+  ['Spanish latte',{condensed:1,espresso:1,milk:1,ice:1}]
+];
+const HARD=[
+  ['Iced vanilla latte',{vanilla:1,ice:1,milk:1,espresso:1}],
+  ['Dirty matcha',{ice:1,milk:1,matcha:1,espresso:1}],
+  ['Double Spanish latte',{condensed:1,ice:1,espresso:2,milk:1}],
+  ['Strong iced Americano',{ice:2,water:1,espresso:2}]
+];
+let state='title',queue,idx,coins,day,patience,maxPatience,hasCup,fill,pouring,timer,results,happy=0,serveT=0;
+const shuffle=a=>a.slice().sort(()=>Math.random()-.5);
+
+/* ---------- buttons ---------- */
+const btn={};
+[['cup','Cup'],...Object.entries(ING).map(([k,v])=>[k,v.n]),['dump','Dump'],['serve','Serve']].forEach(([k,n])=>{
+  const b=document.createElement('button');b.textContent=n;b.id=k;btn[k]=b;$('btns').append(b);
+  if(ING[k]&&ING[k].hold){
+    b.onpointerdown=e=>{e.preventDefault();startPour(k)};
+    b.onkeydown=e=>{if((e.key===' '||e.key==='Enter')&&!e.repeat){e.preventDefault();startPour(k)}};
+    b.onkeyup=stopPour;
+  }else b.onclick=()=>act(k);
+});
+['pointerup','pointercancel','blur'].forEach(e=>addEventListener(e,stopPour));
+addEventListener('contextmenu',e=>e.preventDefault());
+
+function act(k){
+  if(state!=='order')return;
+  if(k==='serve')return serve();
+  stopPour();
+  if(k==='cup'){if(hasCup)return;hasCup=true;cup.position.set(1.5,2,.6);tone(520)}
+  else if(k==='dump'){resetCup();tone(160,.2)}
+  else{
+    if(!hasCup)return say('Grab a cup first');
+    if((fill[k]||0)>=3||level()+ING[k].h>.86)return say('No more room');
+    addLayer(k,1);tone(k==='ice'?1200:380,.1,k==='ice'?'square':'sine',.08);
+  }
+  ui();
+}
+function startPour(k){
+  if(state!=='order'||pouring)return;
+  if(!hasCup)return say('Grab a cup first');
+  pouring={k,mesh:null};btn[k].classList.add('on');stream.material=mat(ING[k].c);pourSound(true);
+}
+function stopPour(){
+  if(!pouring)return;
+  btn[pouring.k].classList.remove('on');pouring=null;pourSound(false);stream.visible=false;ui();
+}
+const level=()=>contents.children.reduce((s,m)=>s+(m.userData.h||0),0);
+function layer(k,h){
+  const m=box(.54,1,.54,ING[k].c,0,0,0,contents),base=level();
+  m.userData={h,base};m.scale.y=h;m.position.y=.06+base+h/2;return m;
+}
+function addLayer(k,n){
+  fill[k]=(fill[k]||0)+n;
+  if(k==='ice'){
+    for(let i=0;i<3;i++){
+      const c=box(.18,.18,.18,ING.ice.c,(i-1)*.17,0,(Math.random()-.5)*.25,contents);
+      c.userData={ice:.14+fill.ice*.13+i*.04};c.rotation.set(Math.random(),Math.random(),0);
+    }
+  }else layer(k,ING[k].h*n);
+}
+function resetCup(){contents.clear();fill={}}
+function ui(){
+  const on=state==='order';
+  for(const k in btn)btn[k].disabled=!on||(k==='cup'?hasCup:!hasCup);
+  $('cupinfo').textContent=!hasCup?'No cup yet. Tap Cup or the cup stack.':
+    Object.keys(fill).map(k=>ING[k].n+' '+(ING[k].hold?fill[k].toFixed(1)+' shot':'×'+fill[k])).join(', ')||'Empty cup';
+  $('count').textContent='Couple '+Math.min(idx+1,5)+'/5';
+  $('coins').textContent=coins+' coins';
+}
+function say(t){
+  const d=document.createElement('div');d.className='float';d.textContent=t;
+  document.body.append(d);setTimeout(()=>d.remove(),1800);
+}
+
+/* ---------- flow ---------- */
+function start(){
+  ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();
+  queue=[...shuffle(EASY).slice(0,3),...shuffle(HARD).slice(0,2)];
+  idx=0;coins=0;day=180;results=[];$('title').hidden=$('end').hidden=true;tone(660);nextCouple();
+}
+function nextCouple(){
+  if(idx>=5)return endShift();
+  state='walk';coupleX=-7;happy=0;hasCup=false;resetCup();$('order').hidden=true;ui();
+}
+function showOrder(){
+  state='order';maxPatience=patience=40-idx*3;
+  const [name,r]=queue[idx];
+  $('order').innerHTML=`We’d love to share a<br><b>${name}</b><br>${Object.entries(r).map(([k,n])=>ING[k].n+(n>1?' ×'+n:'')).join(' + ')}<div id="bar"><i></i></div>`;
+  $('order').hidden=false;tone(700,.1);tone(880,.12,'square',.05,.1);ui();
+}
+function serve(){
+  if(!hasCup||!Object.keys(fill).length)return say('The cup is empty');
+  stopPour();state='serving';serveT=0;tone(1568,.7,'sine',.15);tone(2093,.5,'sine',.07);ui();
+}
+function grade(){
+  const r=queue[idx][1];let wrong=false,off=false;
+  for(const k in ING){
+    const need=r[k]||0,got=fill[k]||0,d=Math.abs(need-got);
+    if(!need!==!got)wrong=true;
+    else if(d>(ING[k].hold?.6:1))wrong=true;
+    else if(d>(ING[k].hold?.25:0))off=true;
+  }
+  const g=wrong?'Wrong':off||patience<maxPatience*.25?'Good':'Perfect';
+  finish(g,g==='Perfect'?20+Math.ceil(patience/4):g==='Good'?12:0);
+}
+function finish(g,pay){
+  stopPour();state='react';timer=2.4;coins+=pay;results.push([queue[idx][0],g,pay]);
+  happy=pay?1:-1;say(g+(pay?'! +'+pay:g==='Wrong'?' order':''));
+  couple.forEach(p=>p.userData.mouth.scale.set(pay?1.3:.8,pay?2.6:1,1));
+  if(pay)[523,659,784].forEach((f,i)=>tone(f,.18,'square',.05,.25+i*.1));
+  else[300,220].forEach((f,i)=>tone(f,.3,'sawtooth',.05,i*.2));
+  $('order').hidden=true;ui();
+}
+function endShift(){
+  stopPour();state='end';$('order').hidden=true;ui();
+  const p=results.filter(r=>r[1]==='Perfect').length;
+  $('summary').innerHTML=`<p><b>${coins} coins</b><br>${p} perfect of ${results.length} couples</p>`+
+    results.map(r=>`<p>${r[0]}: ${r[1]} (+${r[2]})</p>`).join('')+
+    (results.length<5?'<p>Closing time came before everyone was served.</p>':'');
+  $('end').hidden=false;
+}
+$('start').onclick=$('again').onclick=start;
+$('mute').onclick=()=>{muted=!muted;pourSound(false);$('mute').textContent=muted?'Sound off':'Sound on'};
+
+// tap 3D objects
+const ray=new THREE.Raycaster();
+renderer.domElement.onpointerdown=e=>{
+  ray.setFromCamera({x:e.clientX/innerWidth*2-1,y:1-e.clientY/innerHeight*2},camera);
+  const hit=o=>ray.intersectObject(o,true).length;
+  if(hasCup&&hit(cup))act('serve');
+  else if(hit(stack))act('cup');
+  else if(hit(machine))startPour('espresso');
+};
+
+/* ---------- loop ---------- */
+let last=performance.now(),steamT=0;
+function loop(now){
+  requestAnimationFrame(loop);
+  const dt=Math.min((now-last)/1000,.05),t=now/1000;last=now;
+  if(['walk','order','serving','react','leave'].includes(state)){
+    day-=dt;if(day<=0){day=0;endShift()}
+  }
+  $('time').textContent='Day '+Math.floor((day??180)/60)+':'+String(Math.floor((day??180)%60)).padStart(2,'0');
+  if(state==='walk'){coupleX=Math.min(0,coupleX+dt*4);if(coupleX===0)showOrder()}
+  if(state==='order'){
+    patience-=dt;const f=Math.max(0,patience/maxPatience),i=$('bar').firstChild;
+    i.style.width=f*100+'%';i.style.background=f>.5?'#86a85a':f>.25?'#ffc44d':'#d9607a';
+    if(patience<=0)finish('Too slow',0);
+  }
+  if(state==='serving'){
+    serveT+=dt*1.6;cup.position.z=1.1-Math.min(serveT,1)*1.2;
+    if(serveT>=1.15)grade();
+  }
+  if(state==='react'&&(timer-=dt)<=0){state='leave';hasCup=false}
+  if(state==='leave'){coupleX+=dt*5;if(coupleX>7){idx++;nextCouple()}}
+
+  couple.forEach((p,i)=>{
+    const moving=state==='walk'||state==='leave';
+    p.position.set(coupleX+(i?.55:-.55),moving?Math.abs(Math.sin(t*10+i*2))*.12:happy>0?Math.abs(Math.sin(t*7+i))*.25:0,-.95);
+    p.userData.head.rotation.y=happy<0?Math.sin(t*9)*.35:0;
+    p.userData.head.rotation.z=happy<0?0:(i?.08:-.08)+Math.sin(t*2+i)*.03;
+  });
+  cup.visible=hasCup;
+  if(hasCup&&state!=='serving'&&state!=='react'){
+    cup.position.lerp(new THREE.Vector3(0,1.07,1.1),Math.min(1,dt*10));
+  }
+  if(pouring){
+    const k=pouring.k,room=.86-level();
+    const n=Math.min(dt,3-(fill[k]||0),room/ING[k].h);
+    if(n>.0001){
+      fill[k]=(fill[k]||0)+n;
+      if(!pouring.mesh)pouring.mesh=layer(k,0);
+      const u=pouring.mesh.userData;u.h+=n*ING[k].h;
+      pouring.mesh.scale.y=u.h;pouring.mesh.position.y=.06+u.base+u.h/2;
+      stream.visible=true;ui();
+    }else stopPour();
+  }
+  contents.children.forEach((c,i)=>{
+    if(c.userData.ice)c.position.y=Math.min(.82,Math.max(c.userData.ice,level()-.04))+Math.sin(t*3+i)*.012;
+  });
+  if((steamT+=dt)>.12){
+    steamT=0;puff(-1.55,2.35,.5,0xfff6e8,.4,.07);
+    if(pouring)puff(0,2.1,1.1,0xfff6e8,.7,.07);
+    if(happy>0&&state==='react')puff(coupleX,2.6,-.6,0xff6f91,1,.16);
+  }
+  for(let i=parts.length-1;i>=0;i--){
+    const p=parts[i];p.life-=dt;p.m.position.y+=p.vy*dt;p.m.scale.setScalar(Math.max(.01,p.life));
+    if(p.life<=0){scene.remove(p.m);p.m.geometry.dispose();parts.splice(i,1)}
+  }
+  renderer.render(scene,camera);
+}
+idx=0;coins=0;day=180;fill={};ui();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
